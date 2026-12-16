@@ -38,6 +38,8 @@ public class MainActivity extends Activity {
     private static final int REQ_SOUND=20;
     private static final int REQ_CSV=21;
     private static final int REQ_FILE=22;
+    private static final int REQ_OVEN_SOUND=23;
+    private Oven currentOvenSound=null; // horno al que se le está cambiando el sonido
     private final Handler handler=new Handler();
     private final SimpleDateFormat fmt=new SimpleDateFormat("dd/MM/yyyy HH:mm",new Locale("es","ES"));
     private final Runnable ticker=()->{render();handler.postDelayed(this.ticker,1000);};
@@ -130,11 +132,6 @@ public class MainActivity extends Activity {
         TextView sub=txt("Control de tiradas y avisos de fin de ciclo",14,grey,false);
         sub.setPadding(0,dp(4),0,dp(6));root.addView(sub);
 
-        Button hist=button("HISTORIAL DE TIRADAS",0xffe3edf7,dark);
-        hist.setOnClickListener(v->showScreen(2));
-        LinearLayout.LayoutParams hp=matchWrap();hp.bottomMargin=dp(10);
-        root.addView(hist,hp);
-
         historyScreen=new LinearLayout(this);historyScreen.setOrientation(LinearLayout.VERTICAL);
         historyScreen.setVisibility(View.GONE);root.addView(historyScreen);
 
@@ -190,6 +187,19 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams aop=matchWrap();aop.topMargin=dp(8);
         addOven.setOnClickListener(v->addOvenDialog());
         settingsPanel.addView(addOven,aop);
+
+        // Historial en ajustes generales
+        LinearLayout histRow=new LinearLayout(this);histRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams hrp=matchWrap();hrp.topMargin=dp(8);
+        settingsPanel.addView(histRow,hrp);
+        Button hist=button("HISTORIAL DE TIRADAS",0xffe3edf7,dark);
+        hist.setOnClickListener(v->showScreen(2));
+        histRow.addView(hist,new LinearLayout.LayoutParams(0,dp(44),1));
+        Button csv=button("EXPORTAR CSV",0xffe3edf7,dark);
+        LinearLayout.LayoutParams csvp=new LinearLayout.LayoutParams(0,dp(44),1);csvp.leftMargin=dp(8);
+        csv.setOnClickListener(v->exportCsv());
+        histRow.addView(csv,csvp);
+
         settingsPanel.setVisibility(View.GONE);
 
         content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);root.addView(content);
@@ -204,6 +214,7 @@ public class MainActivity extends Activity {
         if(s==2) renderHistory();
     }
     @Override public void onBackPressed(){
+        if(screen==2){showScreen(1);return;} // historial -> ajustes
         if(screen!=0){showScreen(0);return;}
         super.onBackPressed();
     }
@@ -227,6 +238,18 @@ public class MainActivity extends Activity {
         }
         if(req==REQ_FILE){
             if(res==RESULT_OK&&data!=null&&data.getData()!=null) useSound(data.getData(),false);
+            return;
+        }
+        if(req==REQ_OVEN_SOUND){
+            if(res==RESULT_OK&&data!=null&&currentOvenSound!=null){
+                Uri picked=data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
+                String uri=picked==null?"":picked.toString();
+                Oven oven=currentOvenSound;
+                db.updateOvenSoundUri(oven.id,uri);
+                currentOvenSound=null;
+                render();
+                toast("Sonido guardado para "+ovenSoundName(oven)+". Se aplica a las nuevas tiradas.");
+            }
             return;
         }
         if(req!=REQ_SOUND||res!=RESULT_OK||data==null) return;
@@ -412,13 +435,12 @@ public class MainActivity extends Activity {
     private void render(){
         if(content==null) return;
         updatePermissionBanner();
-        if(screen==2){renderHistory();return;}
         content.removeAllViews();
         List<Oven> ovens=db.ovens();
         View tl=timelinePanel(ovens);
         if(tl!=null) content.addView(tl);
         if(ovens.isEmpty()){
-            TextView empty=txt("No hay hornos configurados. Pulsa \"+ AÑADIR HORNO\".",14,grey,false);
+            TextView empty=txt("No hay hornos configurados. Pulsa \"+ AÑADIR HORNO\" en ajustes.",14,grey,false);
             content.addView(empty);
             return;
         }
@@ -560,6 +582,10 @@ public class MainActivity extends Activity {
         TextView h=txt(oven.name.toUpperCase(Locale.getDefault()),18,dark,true);
         h.setOnClickListener(v->editOvenDialog(oven));
         head.addView(h,new LinearLayout.LayoutParams(0,-2,1));
+        Button gear=button("⚙",0xffe3edf7,dark);
+        gear.setTextSize(20);
+        gear.setOnClickListener(v->ovenConfigDialog(oven));
+        head.addView(gear,new LinearLayout.LayoutParams(dp(48),dp(44)));
         Button cycle=button("CICLO: "+Db.dur(oven.minutes),0xffe8eef5,dark);
         head.addView(cycle);cycle.setOnClickListener(v->editCycle(oven));
 
@@ -577,16 +603,6 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams runp=new LinearLayout.LayoutParams(0,dp(48),1);runp.leftMargin=dp(8);
         row.addView(running,runp);
         running.setOnClickListener(v->addRunningDialog(oven));
-
-        LinearLayout tools=new LinearLayout(this);tools.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(-1,dp(36));tp.topMargin=dp(8);
-        panel.addView(tools,tp);
-        Button reset=button("REINICIAR Nº",0xffeef2f7,dark);
-        tools.addView(reset,new LinearLayout.LayoutParams(0,dp(36),1));
-        reset.setOnClickListener(v->resetCounterDialog(oven));
-        Button del=button("ELIMINAR HORNO",0xfffbe3e0,red);
-        LinearLayout.LayoutParams delp=new LinearLayout.LayoutParams(0,dp(36),1);delp.leftMargin=dp(8);
-        tools.addView(del,delp);del.setOnClickListener(v->deleteOvenDialog(oven));
 
         List<Piece> pieces=db.forOven(oven.id);
         if(pieces.isEmpty()){
@@ -709,13 +725,85 @@ public class MainActivity extends Activity {
             String n=name.getText().toString().trim();
             if(n.isEmpty()){toast("El nombre no puede estar vacío.");return;}
             db.updateOven(oven.id,n,oven.minutes,
-                temp.getText().toString().trim(),curve.getText().toString().trim(),format.getText().toString().trim());
+                temp.getText().toString().trim(),curve.getText().toString().trim(),format.getText().toString().trim(), oven.soundUri);
             AlarmUtil.rescheduleAll(this); // para que la próxima notificación muestre el nombre nuevo
             d.dismiss();render();
         }));
         d.show();
         d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
     }
+
+    /** Configuración del horno: sonido propio, reiniciar contador, eliminar horno. */
+    private void ovenConfigDialog(Oven oven){
+        LinearLayout wrap=new LinearLayout(this);wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(dp(18),dp(8),dp(18),0);
+
+        // Sonido personalizado para este horno
+        TextView soundTitle=txt("MÚSICA PERSONALIZADA PARA "+oven.name.toUpperCase(Locale.getDefault()),13,grey,true);
+        soundTitle.setPadding(0,0,0,dp(4));wrap.addView(soundTitle);
+        TextView soundDesc=txt("Si eliges un sonido, este horno usará su propio aviso. Si no, usará el sonido global.",12,grey,false);
+        soundDesc.setPadding(0,0,0,dp(8));wrap.addView(soundDesc);
+        Button ovenSound=button("SONIDO: "+ovenSoundName(oven),0xffe3edf7,dark);
+        ovenSound.setOnClickListener(v->{
+            currentOvenSound=oven;
+            pickSound(); // reusa el mismo selector
+        });
+        LinearLayout.LayoutParams osp=matchWrap();osp.topMargin=dp(4);
+        wrap.addView(ovenSound,osp);
+
+        // Separador
+        TextView sep=txt("",1,0xffcccccc,false);
+        LinearLayout.LayoutParams spp=matchWrap();spp.topMargin=dp(12);spp.bottomMargin=dp(12);
+        sep.setBackgroundColor(0xffcccccc);
+        wrap.addView(sep,spp);
+
+        // Reiniciar contador
+        Button reset=button("REINICIAR CONTADOR DE TIRADAS",0xffeef2f7,dark);
+        LinearLayout.LayoutParams rp=matchWrap();rp.topMargin=dp(4);
+        reset.setOnClickListener(v->{
+            new AlertDialog.Builder(this).setTitle("Reiniciar el contador de "+oven.name)
+                .setMessage("La próxima tirada de este horno volverá a ser la nº 1.\n\nNo se borra nada: las tiradas en curso y el historial se quedan como están.")
+                .setNegativeButton("Cancelar",null)
+                .setPositiveButton("Reiniciar",(d,w)->{
+                    db.resetCounter(oven.id);
+                    render();
+                    toast("Contador de "+oven.name+" reiniciado. La próxima será la nº 1.");
+                }).show();
+        });
+        wrap.addView(reset,rp);
+
+        // Eliminar horno
+        Button del=button("ELIMINAR HORNO",0xfffbe3e0,red);
+        LinearLayout.LayoutParams delp=matchWrap();delp.topMargin=dp(8);
+        del.setOnClickListener(v->deleteOvenDialog(oven));
+        wrap.addView(del,delp);
+
+        AlertDialog d=new AlertDialog.Builder(this).setTitle("Configuración de "+oven.name).setView(wrap)
+            .setNegativeButton("Cerrar",null).create();
+        d.show();
+    }
+
+    /** Nombre del sonido del horno: propio o "global". */
+    private String ovenSoundName(Oven oven){
+        if(oven.soundUri!=null && !oven.soundUri.isEmpty()){
+            try{
+                android.media.Ringtone r=RingtoneManager.getRingtone(this,Uri.parse(oven.soundUri));
+                String t=r==null?null:r.getTitle(this);
+                if(t!=null && !t.isEmpty()) return t+" (propio)";
+                try(android.database.Cursor c=getContentResolver().query(Uri.parse(oven.soundUri),null,null,null,null)){
+                    if(c!=null && c.moveToFirst()){
+                        int i=c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                        if(i>=0 && c.getString(i)!=null) return c.getString(i)+" (propio)";
+                    }
+                }catch(Exception ignored){}
+                return "elegido (propio)";
+            }catch(Exception e){
+                return "elegido (propio)";
+            }
+        }
+        return "global";
+    }
+
     private void resetCounterDialog(Oven oven){
         new AlertDialog.Builder(this).setTitle("Reiniciar el contador de "+oven.name)
             .setMessage("La próxima tirada de este horno volverá a ser la nº 1.\n\nNo se borra nada: las tiradas en curso y el historial se quedan como están.")
@@ -766,10 +854,10 @@ public class MainActivity extends Activity {
     private void addPiece(Oven oven){
         if(oven.minutes<=0){toast("Configura primero la duración del ciclo del horno.");editCycle(oven);return;}
         long now=System.currentTimeMillis(), end=now+oven.minutes*60000L;
-        long id=db.add(oven.id,now,end,"",oven.minutes,oven.temp,oven.curve,oven.format);
+        long id=db.add(oven.id,now,end,"",oven.minutes,oven.temp,oven.curve,oven.format, oven.soundUri);
         if(id<0){toast("No se pudo guardar la tirada. Inténtalo de nuevo.");return;}
         boolean exact=AlarmUtil.schedule(this,
-            new Piece(id,oven.id,now,end,"",oven.minutes,oven.temp,oven.curve,oven.format,false,0),oven.name);
+            new Piece(id,oven.id,now,end,"",oven.minutes,oven.temp,oven.curve,oven.format, oven.soundUri, false,0),oven.name, oven.soundUri);
         render();
         toast(exact?"Tirada guardada. Aviso a las "+fmt.format(new Date(end))+"."
                    :"Tirada guardada. El aviso será aproximado (faltan alarmas exactas).");
@@ -796,10 +884,10 @@ public class MainActivity extends Activity {
             long end=now+remain*60000L;
             long start=end-oven.minutes*60000L;
             String text=desc.getText().toString().trim();
-            long id=db.add(oven.id,start,end,text,oven.minutes,oven.temp,oven.curve,oven.format);
+            long id=db.add(oven.id,start,end,text,oven.minutes,oven.temp,oven.curve,oven.format, oven.soundUri);
             if(id<0){toast("No se pudo guardar la tirada. Inténtalo de nuevo.");return;}
             AlarmUtil.schedule(this,
-                new Piece(id,oven.id,start,end,text,oven.minutes,oven.temp,oven.curve,oven.format,false,0),oven.name);
+                new Piece(id,oven.id,start,end,text,oven.minutes,oven.temp,oven.curve,oven.format, oven.soundUri, false,0),oven.name, oven.soundUri);
             d.dismiss();render();
             toast("Tirada guardada. Sale a las "+fmt.format(new Date(end))+".");
         }));
@@ -880,7 +968,7 @@ public class MainActivity extends Activity {
             // Una tirada del historial no vuelve a sonar aunque se le cambie la fecha.
             if(!p.done && end>System.currentTimeMillis())
                 AlarmUtil.schedule(this,
-                    new Piece(p.id,oven.id,start,end,text,duration,p.temp,p.curve,p.format,false,p.numero),oven.name);
+                    new Piece(p.id,oven.id,start,end,text,duration,p.temp,p.curve,p.format, p.soundUri, false,p.numero),oven.name, p.soundUri);
             d.dismiss();render();
         }));
         d.show();

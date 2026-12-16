@@ -22,12 +22,16 @@ public class AlarmReceiver extends BroadcastReceiver {
      * Canal propio por sonido y por vibración: Android no permite cambiar el sonido ni la vibración
      * de un canal ya creado, así que cada combinación usa el suyo.
      */
-    static String channelId(Context c){
+    static String channelId(Context c, String pieceSoundUri){
         SharedPreferences p=c.getSharedPreferences("ajustes",0);
         String s=p.getString("alarma_uri",null);
         Uri media=mediaSound(c);
         StringBuilder id=new StringBuilder(CHANNEL).append('_').append(vibrate(c)?"v":"nv");
-        if(media!=null) id.append("_m").append(Integer.toHexString(media.toString().hashCode()));
+        if(pieceSoundUri!=null && !pieceSoundUri.isEmpty()){
+            // Sonido específico de esta tirada (del horno)
+            id.append("_p").append(Integer.toHexString(pieceSoundUri.hashCode()));
+        }
+        else if(media!=null) id.append("_m").append(Integer.toHexString(media.toString().hashCode()));
         else if(soundFile(c)!=null) id.append("_f");
         else if(s!=null) id.append('_').append(Integer.toHexString(s.hashCode()));
         return id.toString();
@@ -77,12 +81,14 @@ public class AlarmReceiver extends BroadcastReceiver {
         String ovenName=intent.getStringExtra("oven_name");
         if(ovenName==null||ovenName.trim().isEmpty()) ovenName="Horno";
         String desc=intent.getStringExtra("description");
+        // Sonido específico de esta pieza (viene en el intent si se guardó en la tirada)
+        String pieceSoundUri = intent.getStringExtra("sound_uri");
 
         NotificationManager nm=(NotificationManager)context.getSystemService(Context.NOTIFICATION_SERVICE);
         String own=soundFile(context);
         Uri media=mediaSound(context);
         if(Build.VERSION.SDK_INT>=26){
-            NotificationChannel ch=new NotificationChannel(channelId(context),"Fin de ciclo",NotificationManager.IMPORTANCE_HIGH);
+            NotificationChannel ch=new NotificationChannel(channelId(context, pieceSoundUri),"Fin de ciclo",NotificationManager.IMPORTANCE_HIGH);
             ch.setDescription("Avisos cuando termina una tirada");
             // La vibración va en el canal: así vibra aunque el servicio no llegue a arrancar.
             ch.enableVibration(vibrate(context));
@@ -93,7 +99,18 @@ public class AlarmReceiver extends BroadcastReceiver {
                 .build();
             // Con copia en el almacén multimedia suena el propio sistema; si solo hay copia privada,
             // el canal va en silencio y suena el servicio (así no se duplica el sonido).
-            ch.setSound(media!=null?media:(own!=null?null:sound),attrs); // null = sin sonido
+            // Si la tirada tiene sonido propio, usamos ese para el canal.
+            Uri effectiveSound = null;
+            if(pieceSoundUri != null && !pieceSoundUri.isEmpty()){
+                effectiveSound = Uri.parse(pieceSoundUri);
+            } else if(media!=null){
+                effectiveSound = media;
+            } else if(own!=null){
+                effectiveSound = null; // el canal va en silencio, suena el servicio
+            } else {
+                effectiveSound = sound;
+            }
+            ch.setSound(effectiveSound,attrs);
             nm.createNotificationChannel(ch);
         }
 
@@ -102,7 +119,7 @@ public class AlarmReceiver extends BroadcastReceiver {
         PendingIntent pi=PendingIntent.getActivity(context,(int)id,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
 
         Notification.Builder b=Build.VERSION.SDK_INT>=26
-            ? new Notification.Builder(context,channelId(context))
+            ? new Notification.Builder(context,channelId(context, pieceSoundUri))
             : new Notification.Builder(context).setSound(sound(context));
 
         String line=(desc==null||desc.trim().isEmpty())?"":(" · "+desc);
@@ -124,7 +141,7 @@ public class AlarmReceiver extends BroadcastReceiver {
             .setPriority(Notification.PRIORITY_MAX)
             .build();
 
-        if(repeat(context) || own!=null){
+        if(repeat(context) || own!=null || (pieceSoundUri!=null && !pieceSoundUri.isEmpty())){
             // El servicio insiste con el sonido (o lo da él cuando el audio es propio) hasta pararlo a mano.
             RingService.start(context,(int)id,n);
         } else {

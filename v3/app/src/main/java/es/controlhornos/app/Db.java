@@ -6,23 +6,25 @@ import android.database.sqlite.*;
 import java.util.*;
 
 class Oven {
-    long id; String name; int minutes; String temp, curve, format;
-    Oven(long id, String name, int minutes, String temp, String curve, String format){
+    long id; String name; int minutes; String temp, curve, format, soundUri;
+    Oven(long id, String name, int minutes, String temp, String curve, String format, String soundUri){
         this.id=id; this.name=name; this.minutes=minutes;
         this.temp=temp==null?"":temp; this.curve=curve==null?"":curve; this.format=format==null?"":format;
+        this.soundUri=soundUri==null?"":soundUri;
     }
 }
 
 class Piece {
     long id, ovenId, start, end; String description;
-    int duration; String temp, curve, format; boolean done;
+    int duration; String temp, curve, format, soundUri; boolean done;
     /** Número visible de la tirada dentro de su horno (se reinicia por horno). */
     int numero;
     Piece(long id, long ovenId, long start, long end, String description,
-          int duration, String temp, String curve, String format, boolean done, int numero){
+          int duration, String temp, String curve, String format, String soundUri, boolean done, int numero){
         this.id=id; this.ovenId=ovenId; this.start=start; this.end=end; this.description=description;
         this.duration=duration;
         this.temp=temp==null?"":temp; this.curve=curve==null?"":curve; this.format=format==null?"":format;
+        this.soundUri=soundUri==null?"":soundUri;
         this.done=done; this.numero=numero;
     }
     /** "Tirada #3", o el número antiguo (id) si la fila es anterior al contador. */
@@ -40,14 +42,14 @@ class Piece {
 }
 
 class Db extends SQLiteOpenHelper {
-    private static final int VERSION = 4;
+    private static final int VERSION = 6;
     Db(Context c){super(c,"control_hornos.db",null,VERSION);}
 
     @Override public void onCreate(SQLiteDatabase db){
-        db.execSQL("CREATE TABLE ovens(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, minutes INTEGER NOT NULL, temp TEXT, curve TEXT, format TEXT, counter INTEGER NOT NULL DEFAULT 0)");
-        db.execSQL("CREATE TABLE pieces(id INTEGER PRIMARY KEY AUTOINCREMENT, oven_id INTEGER NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL, description TEXT, duration INTEGER, temp TEXT, curve TEXT, format TEXT, done INTEGER NOT NULL DEFAULT 0, numero INTEGER NOT NULL DEFAULT 0)");
-        db.execSQL("INSERT INTO ovens(id,name,minutes,temp,curve,format) VALUES (1,'Horno 1',60,'','','')");
-        db.execSQL("INSERT INTO ovens(id,name,minutes,temp,curve,format) VALUES (2,'Horno 2',60,'','','')");
+        db.execSQL("CREATE TABLE ovens(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, minutes INTEGER NOT NULL, temp TEXT, curve TEXT, format TEXT, counter INTEGER NOT NULL DEFAULT 0, sound_uri TEXT)");
+        db.execSQL("CREATE TABLE pieces(id INTEGER PRIMARY KEY AUTOINCREMENT, oven_id INTEGER NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL, description TEXT, duration INTEGER, temp TEXT, curve TEXT, format TEXT, sound_uri TEXT, done INTEGER NOT NULL DEFAULT 0, numero INTEGER NOT NULL DEFAULT 0)");
+        db.execSQL("INSERT INTO ovens(id,name,minutes,temp,curve,format,sound_uri) VALUES (1,'Horno 1',60,'','','','')");
+        db.execSQL("INSERT INTO ovens(id,name,minutes,temp,curve,format,sound_uri) VALUES (2,'Horno 2',60,'','','','')");
     }
 
     // Migración desde la versión original (1 horno=int fijo 1/2, sin tabla ovens).
@@ -92,6 +94,14 @@ class Db extends SQLiteOpenHelper {
             db.execSQL("UPDATE pieces SET numero = id WHERE numero = 0");
             db.execSQL("UPDATE ovens SET counter = COALESCE((SELECT MAX(numero) FROM pieces WHERE oven_id = ovens.id), 0)");
         }
+        if(oldV<5){
+            // Sonido personalizado por horno (sobrescribe al global).
+            addColumn(db,"ovens","sound_uri TEXT");
+        }
+        if(oldV<6){
+            // Guardar el sonido del horno en cada tirada para que suene ese al avisar.
+            addColumn(db,"pieces","sound_uri TEXT");
+        }
     }
     /** ALTER TABLE falla si la columna ya existe; en ese caso no hay nada que hacer. */
     private void addColumn(SQLiteDatabase db,String table,String col){
@@ -101,19 +111,24 @@ class Db extends SQLiteOpenHelper {
     // ---- Hornos ----
     ArrayList<Oven> ovens(){
         ArrayList<Oven> a=new ArrayList<>();
-        try(Cursor c=getReadableDatabase().rawQuery("SELECT id,name,minutes,temp,curve,format FROM ovens ORDER BY id ASC",null)){
-            while(c.moveToNext()) a.add(new Oven(c.getLong(0),c.getString(1),c.getInt(2),c.getString(3),c.getString(4),c.getString(5)));
+        try(Cursor c=getReadableDatabase().rawQuery("SELECT id,name,minutes,temp,curve,format,sound_uri FROM ovens ORDER BY id ASC",null)){
+            while(c.moveToNext()) a.add(new Oven(c.getLong(0),c.getString(1),c.getInt(2),c.getString(3),c.getString(4),c.getString(5),c.getString(6)));
         }
         return a;
     }
     long addOven(String name,int minutes){
         ContentValues v=new ContentValues();
-        v.put("name",name); v.put("minutes",minutes); v.put("temp",""); v.put("curve",""); v.put("format","");
+        v.put("name",name); v.put("minutes",minutes); v.put("temp",""); v.put("curve",""); v.put("format",""); v.put("sound_uri","");
         return getWritableDatabase().insert("ovens",null,v);
     }
-    void updateOven(long id,String name,int minutes,String temp,String curve,String format){
+    void updateOven(long id,String name,int minutes,String temp,String curve,String format,String soundUri){
         ContentValues v=new ContentValues();
-        v.put("name",name); v.put("minutes",minutes); v.put("temp",temp); v.put("curve",curve); v.put("format",format);
+        v.put("name",name); v.put("minutes",minutes); v.put("temp",temp); v.put("curve",curve); v.put("format",format); v.put("sound_uri",soundUri);
+        getWritableDatabase().update("ovens",v,"id=?",new String[]{String.valueOf(id)});
+    }
+    void updateOvenSoundUri(long id,String soundUri){
+        ContentValues v=new ContentValues();
+        v.put("sound_uri",soundUri);
         getWritableDatabase().update("ovens",v,"id=?",new String[]{String.valueOf(id)});
     }
     void setOvenMinutes(long id,int minutes){
@@ -140,7 +155,7 @@ class Db extends SQLiteOpenHelper {
         if(m>0) sb.append(sb.length()>0?" ":"").append(m).append(" min");
         return sb.toString();
     }
-    long add(long ovenId,long start,long end,String desc,int duration,String temp,String curve,String format){
+    long add(long ovenId,long start,long end,String desc,int duration,String temp,String curve,String format,String soundUri){
         SQLiteDatabase d=getWritableDatabase();
         int numero=0;
         try(Cursor c=d.rawQuery("SELECT counter FROM ovens WHERE id=?",new String[]{String.valueOf(ovenId)})){
@@ -149,7 +164,7 @@ class Db extends SQLiteOpenHelper {
         ContentValues v=new ContentValues();
         v.put("oven_id",ovenId); v.put("start",start); v.put("end",end); v.put("description",desc);
         v.put("duration",duration); v.put("temp",temp); v.put("curve",curve); v.put("format",format);
-        v.put("done",0); v.put("numero",numero);
+        v.put("sound_uri",soundUri); v.put("done",0); v.put("numero",numero);
         long id=d.insert("pieces",null,v);
         if(id>0) d.execSQL("UPDATE ovens SET counter=? WHERE id=?",new Object[]{numero,ovenId});
         return id;
@@ -169,21 +184,21 @@ class Db extends SQLiteOpenHelper {
         getWritableDatabase().update("pieces",v,"id=?",new String[]{String.valueOf(id)});
     }
     ArrayList<Piece> all(){
-        return query("SELECT id,oven_id,start,end,description,duration,temp,curve,format,done,numero FROM pieces WHERE done=0 ORDER BY end ASC",null);
+        return query("SELECT id,oven_id,start,end,description,duration,temp,curve,format,sound_uri,done,numero FROM pieces WHERE done=0 ORDER BY end ASC",null);
     }
     ArrayList<Piece> forOven(long ovenId){
-        return query("SELECT id,oven_id,start,end,description,duration,temp,curve,format,done,numero FROM pieces WHERE done=0 AND oven_id=? ORDER BY end ASC",
+        return query("SELECT id,oven_id,start,end,description,duration,temp,curve,format,sound_uri,done,numero FROM pieces WHERE done=0 AND oven_id=? ORDER BY end ASC",
             new String[]{String.valueOf(ovenId)});
     }
     ArrayList<Piece> history(){
-        return query("SELECT id,oven_id,start,end,description,duration,temp,curve,format,done,numero FROM pieces WHERE done=1 ORDER BY end DESC",null);
+        return query("SELECT id,oven_id,start,end,description,duration,temp,curve,format,sound_uri,done,numero FROM pieces WHERE done=1 ORDER BY end DESC",null);
     }
     private ArrayList<Piece> query(String sql,String[] args){
         ArrayList<Piece> a=new ArrayList<>();
         try(Cursor c=getReadableDatabase().rawQuery(sql,args)){
             while(c.moveToNext())
                 a.add(new Piece(c.getLong(0),c.getLong(1),c.getLong(2),c.getLong(3),c.getString(4),
-                    c.getInt(5),c.getString(6),c.getString(7),c.getString(8),c.getInt(9)==1,c.getInt(10)));
+                    c.getInt(5),c.getString(6),c.getString(7),c.getString(8),c.getString(9),c.getInt(10)==1,c.getInt(11)));
         }
         return a;
     }

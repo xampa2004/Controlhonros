@@ -8,7 +8,7 @@ import java.util.Map;
 class AlarmUtil {
 
     /** true si se pudo programar como alarma EXACTA; false si se usó el respaldo inexacto. */
-    static boolean schedule(Context c, Piece p, String ovenName){
+    static boolean schedule(Context c, Piece p, String ovenName, String ovenSoundUri){
         if(p.end<=System.currentTimeMillis()) return false; // ya ha pasado: no se reprograma (req. 10)
         AlarmManager am=(AlarmManager)c.getSystemService(Context.ALARM_SERVICE);
         Intent i=new Intent(c,AlarmReceiver.class);
@@ -16,6 +16,7 @@ class AlarmUtil {
         i.putExtra("oven_id",p.ovenId);
         i.putExtra("oven_name",ovenName);
         i.putExtra("description",p.description);
+        i.putExtra("sound_uri", ovenSoundUri); // sonido específico del horno para esta tirada
         // request code = id de la pieza: una pieza = una única alarma pendiente (evita duplicados, req. 3).
         PendingIntent pi=PendingIntent.getBroadcast(c,(int)p.id,i,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
         boolean exact=true;
@@ -50,7 +51,7 @@ class AlarmUtil {
         Intent i=new Intent(c,AlarmReceiver.class);
         PendingIntent pi=PendingIntent.getBroadcast(c,(int)id,i,PendingIntent.FLAG_NO_CREATE|PendingIntent.FLAG_IMMUTABLE);
         if(pi!=null){
-            ((AlarmManager)c.getSystemService(Context.ALARM_SERVICE)).cancel(pi);
+            ((AlarmManager)c.getSystemService(ALARM_SERVICE)).cancel(pi);
             pi.cancel();
         }
     }
@@ -59,11 +60,17 @@ class AlarmUtil {
     static void rescheduleAll(Context c){
         Db db=new Db(c);
         Map<Long,String> names=new java.util.HashMap<>();
-        for(Oven o:db.ovens()) names.put(o.id,o.name);
+        Map<Long,String> soundUris=new java.util.HashMap<>();
+        for(Oven o:db.ovens()){
+            names.put(o.id,o.name);
+            soundUris.put(o.id,o.soundUri);
+        }
         for(Piece p:db.all()){
             String name=names.get(p.ovenId);
             if(name==null) name="Horno";
-            schedule(c,p,name);
+            String soundUri = soundUris.get(p.ovenId);
+            if(soundUri==null) soundUri="";
+            schedule(c,p,name,soundUri);
         }
         db.close();
     }
