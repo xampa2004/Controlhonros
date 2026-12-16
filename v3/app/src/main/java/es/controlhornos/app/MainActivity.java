@@ -518,7 +518,7 @@ public class MainActivity extends Activity {
     /** Horno de una tirada; si el horno ya no existe se devuelve uno vacío para poder editar la fila. */
     private Oven ovenOf(List<Oven> ovens,long id){
         for(Oven o:ovens) if(o.id==id) return o;
-        return new Oven(id,"Horno eliminado",60,"","","");
+        return new Oven(id,"Horno eliminado",60,"","","","");
     }
 
     /** Guarda el historial completo en un CSV (separador ';' para que Excel en español lo abra bien). */

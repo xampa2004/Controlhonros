@@ -51,7 +51,7 @@ class AlarmUtil {
         Intent i=new Intent(c,AlarmReceiver.class);
         PendingIntent pi=PendingIntent.getBroadcast(c,(int)id,i,PendingIntent.FLAG_NO_CREATE|PendingIntent.FLAG_IMMUTABLE);
         if(pi!=null){
-            ((AlarmManager)c.getSystemService(ALARM_SERVICE)).cancel(pi);
+            ((AlarmManager)c.getSystemService(Context.ALARM_SERVICE)).cancel(pi);
             pi.cancel();
         }
     }
