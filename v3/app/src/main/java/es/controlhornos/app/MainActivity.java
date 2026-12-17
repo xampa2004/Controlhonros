@@ -298,6 +298,10 @@ public class MainActivity extends Activity {
                 String uri=picked==null?"":picked.toString();
                 long ovenId=currentOvenSound.id;
                 db.updateOvenSoundUri(ovenId,uri);
+                // Copiar el sonido para que suene (privado + MediaStore)
+                if(picked!=null && !picked.toString().isEmpty()){
+                    copyOvenSound(ovenId, picked);
+                }
                 currentOvenSound=null;
                 render();
                 // Recuperar el horno actualizado de la BD para el toast
@@ -357,6 +361,52 @@ public class MainActivity extends Activity {
                 });
             }
         }).start();
+    }
+
+    /** Copia y publica el sonido de un horno específico (archivo y MediaStore separados por horno). */
+    private void copyOvenSound(long ovenId,Uri picked){
+        File dst=new File(getFilesDir(),"sonido_aviso_"+ovenId);
+        if(picked==null||"settings".equals(picked.getAuthority())){
+            if(dst.exists()) dst.delete();
+            return;
+        }
+        new Thread(()->{
+            try(InputStream in=getContentResolver().openInputStream(picked);
+                OutputStream out=new FileOutputStream(dst)){
+                if(in==null) throw new IOException("sin acceso");
+                byte[] buf=new byte[8192];int n;
+                while((n=in.read(buf))>0) out.write(buf,0,n);
+                publishOvenSound(dst,ovenId,picked);
+            }catch(Exception e){
+                if(dst.exists()) dst.delete();
+            }
+        }).start();
+    }
+
+    private String publishOvenSound(File src,long ovenId,Uri picked){
+        if(Build.VERSION.SDK_INT<29) return null;
+        try{
+            ContentResolver cr=getContentResolver();
+            String mime=cr.getType(picked);
+            if(mime==null||!mime.startsWith("audio/")) mime="audio/mpeg";
+            String ext=mime.startsWith("audio/mpeg")?"mp3":mime.substring(6);
+            String name="aviso_control_hornos_"+ovenId+"."+ext;
+            cr.delete(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                MediaStore.MediaColumns.DISPLAY_NAME+"=?",new String[]{name});
+            ContentValues v=new ContentValues();
+            v.put(MediaStore.MediaColumns.DISPLAY_NAME,name);
+            v.put(MediaStore.MediaColumns.MIME_TYPE,mime);
+            v.put(MediaStore.MediaColumns.RELATIVE_PATH,"Download/ControlHornos");
+            Uri target=cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,v);
+            if(target==null) return null;
+            try(InputStream in=new FileInputStream(src);
+                OutputStream out=cr.openOutputStream(target)){
+                if(out==null) return null;
+                byte[] buf=new byte[8192];int n;
+                while((n=in.read(buf))>0) out.write(buf,0,n);
+            }
+            return target.toString();
+        }catch(Exception e){ return null; }
     }
 
     private String publishSound(File src,Uri picked){
