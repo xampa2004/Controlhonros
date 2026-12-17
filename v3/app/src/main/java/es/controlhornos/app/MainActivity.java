@@ -661,7 +661,7 @@ public class MainActivity extends Activity {
         b.setTextSize(14);
         b.setTextColor(textColor);
         b.setAllCaps(false);
-        b.setTypeface(null, android.graphics.Typeface.MEDIUM);
+        b.setTypeface(null, android.graphics.Typeface.BOLD);
         b.setBackground(btnBg(bgColor));
         b.setPadding(dp(20),dp(12),dp(20),dp(12));
         b.setMinHeight(dp(48));
@@ -674,7 +674,7 @@ public class MainActivity extends Activity {
         b.setTextSize(14);
         b.setTextColor(textColor);
         b.setAllCaps(false);
-        b.setTypeface(null, android.graphics.Typeface.MEDIUM);
+        b.setTypeface(null, android.graphics.Typeface.BOLD);
         b.setBackground(btnOutlineBg(strokeColor));
         b.setPadding(dp(20),dp(12),dp(20),dp(12));
         b.setMinHeight(dp(48));
@@ -687,7 +687,7 @@ public class MainActivity extends Activity {
         b.setTextSize(13);
         b.setTextColor(textColor);
         b.setAllCaps(false);
-        b.setTypeface(null, android.graphics.Typeface.MEDIUM);
+        b.setTypeface(null, android.graphics.Typeface.BOLD);
         b.setBackground(btnTransparentBg());
         b.setPadding(dp(12),dp(8),dp(12),dp(8));
         b.setMinHeight(dp(36));
@@ -712,7 +712,7 @@ public class MainActivity extends Activity {
         b.setTextSize(13);
         b.setTextColor(selected?PRIMARY:ON_SURFACE_VARIANT);
         b.setAllCaps(false);
-        b.setTypeface(null, android.graphics.Typeface.MEDIUM);
+        b.setTypeface(null, android.graphics.Typeface.BOLD);
         b.setBackground(selected?btnBg(PRIMARY_LIGHT):btnOutlineBg(OUTLINE));
         b.setSelected(selected);
         b.setPadding(dp(16),dp(10),dp(16),dp(10));
