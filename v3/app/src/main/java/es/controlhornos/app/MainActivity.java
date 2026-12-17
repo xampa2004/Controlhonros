@@ -269,13 +269,16 @@ public class MainActivity extends Activity {
     }
 
     private void pickSound(){
+        Uri existing = (currentOvenSound!=null && currentOvenSound.soundUri!=null && !currentOvenSound.soundUri.isEmpty())
+            ? Uri.parse(currentOvenSound.soundUri)
+            : AlarmReceiver.sound(this);
         Intent i=new Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
             .putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE,RingtoneManager.TYPE_ALARM)
             .putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE,"Sonido del aviso de fin de ciclo")
             .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT,true)
             .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT,true)
-            .putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,AlarmReceiver.sound(this));
-        try{ startActivityForResult(i,REQ_SOUND); }
+            .putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,existing);
+        try{ startActivityForResult(i, currentOvenSound!=null ? REQ_OVEN_SOUND : REQ_SOUND); }
         catch(Exception e){ toast("Este móvil no trae selector de sonidos."); }
     }
     
@@ -293,11 +296,13 @@ public class MainActivity extends Activity {
             if(res==RESULT_OK&&data!=null&&currentOvenSound!=null){
                 Uri picked=data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
                 String uri=picked==null?"":picked.toString();
-                Oven oven=currentOvenSound;
-                db.updateOvenSoundUri(oven.id,uri);
+                long ovenId=currentOvenSound.id;
+                db.updateOvenSoundUri(ovenId,uri);
                 currentOvenSound=null;
                 render();
-                toast("Sonido guardado para "+ovenSoundName(oven)+". Se aplica a las nuevas tiradas.");
+                // Recuperar el horno actualizado de la BD para el toast
+                Oven updated=db.ovens().stream().filter(o->o.id==ovenId).findFirst().orElse(null);
+                toast("Sonido guardado para "+(updated!=null?ovenSoundName(updated):"el horno")+". Se aplica a las nuevas tiradas.");
             }
             return;
         }
