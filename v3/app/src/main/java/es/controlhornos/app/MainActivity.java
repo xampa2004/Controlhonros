@@ -1074,6 +1074,19 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams osp=matchWrap();osp.topMargin=dp(4);
         wrap.addView(ovenSound,osp);
 
+        // Botón probar aviso para este horno
+        Button testOven=outlinedButton("Probar aviso de este horno",PRIMARY,ON_SURFACE);
+        testOven.setOnClickListener(v->{
+            sendBroadcast(new Intent(this,AlarmReceiver.class)
+                .putExtra("piece_id",999999L)
+                .putExtra("oven_id",oven.id)
+                .putExtra("oven_name",oven.name)
+                .putExtra("description","Prueba de aviso de "+oven.name)
+                .putExtra("sound_uri", oven.soundUri));
+        });
+        LinearLayout.LayoutParams tlp=matchWrap();tlp.topMargin=dp(8);
+        wrap.addView(testOven,tlp);
+
         // Separador
         View sep=new View(this);
         sep.setBackgroundColor(OUTLINE);
@@ -1108,18 +1121,23 @@ public class MainActivity extends Activity {
 
     private String ovenSoundName(Oven oven){
         if(oven.soundUri!=null && !oven.soundUri.isEmpty()){
-            try{
-                android.media.Ringtone r=RingtoneManager.getRingtone(this,Uri.parse(oven.soundUri));
-                String t=r==null?null:r.getTitle(this);
-                if(t!=null && !t.isEmpty()) return t+" (propio)";
-                try(android.database.Cursor c=getContentResolver().query(Uri.parse(oven.soundUri),null,null,null,null)){
-                    if(c!=null && c.moveToFirst()){
-                        int i=c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
-                        if(i>=0 && c.getString(i)!=null) return c.getString(i)+" (propio)";
-                    }
-                }catch(Exception ignored){}
-                return "Elegido (propio)";
-            }catch(Exception e){ return "Elegido (propio)"; }
+            // Es una URI de MediaStore (content://media/external/downloads/...)
+            // Extraer el nombre de archivo de la URI
+            try(android.database.Cursor c=getContentResolver().query(Uri.parse(oven.soundUri),null,null,null,null)){
+                if(c!=null && c.moveToFirst()){
+                    int i=c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                    if(i>=0 && c.getString(i)!=null) return c.getString(i)+" (propio)";
+                }
+            }catch(Exception ignored){}
+            // Fallback: intentar parsear el nombre de la URI
+            String uriStr=oven.soundUri;
+            int lastSlash=uriStr.lastIndexOf('/');
+            if(lastSlash>=0 && lastSlash<uriStr.length()-1){
+                String name=uriStr.substring(lastSlash+1);
+                if(name.contains(".")) name=name.substring(0,name.lastIndexOf('.'));
+                return name+" (propio)";
+            }
+            return "Elegido (propio)";
         }
         return "Global";
     }
