@@ -41,6 +41,8 @@ public class MainActivity extends Activity {
     private static final int REQ_FILE=22;
     private static final int REQ_OVEN_SOUND=23;
     private Oven currentOvenSound=null; // horno al que se le está cambiando el sonido
+    private AlertDialog currentOvenConfigDialog=null;
+    private Button currentOvenSoundButton=null;
     private final Handler handler=new Handler();
     private final SimpleDateFormat fmt=new SimpleDateFormat("dd/MM/yyyy HH:mm",new Locale("es","ES"));
     private final Runnable ticker=()->{render();handler.postDelayed(this.ticker,1000);};
@@ -297,16 +299,23 @@ public class MainActivity extends Activity {
                 Uri picked=data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
                 String uri=picked==null?"":picked.toString();
                 long ovenId=currentOvenSound.id;
+                // Guardar URI temporal (picker) y cerrar diálogo
                 db.updateOvenSoundUri(ovenId,uri);
-                // Copiar el sonido para que suene (privado + MediaStore)
+                if(currentOvenConfigDialog!=null && currentOvenConfigDialog.isShowing()){
+                    currentOvenConfigDialog.dismiss();
+                }
+                currentOvenConfigDialog=null;
+                // Copiar en background
                 if(picked!=null && !picked.toString().isEmpty()){
                     copyOvenSound(ovenId, picked);
+                    toast("Guardando sonido...");
+                } else {
+                    // Silencio o sonido del sistema
+                    currentOvenSoundButton=null;
+                    currentOvenSound=null;
+                    render();
+                    toast("Sonido restablecido a global.");
                 }
-                currentOvenSound=null;
-                render();
-                // Recuperar el horno actualizado de la BD para el toast
-                Oven updated=db.ovens().stream().filter(o->o.id==ovenId).findFirst().orElse(null);
-                toast("Sonido guardado para "+(updated!=null?ovenSoundName(updated):"el horno")+". Se aplica a las nuevas tiradas.");
             }
             return;
         }
@@ -368,7 +377,16 @@ public class MainActivity extends Activity {
         File dst=new File(getFilesDir(),"sonido_aviso_"+ovenId);
         if(picked==null||"settings".equals(picked.getAuthority())){
             if(dst.exists()) dst.delete();
-            db.updateOvenSoundUri(ovenId,""); // limpiar sound_uri si es silencio/sistema
+            db.updateOvenSoundUri(ovenId,"");
+            runOnUiThread(()->{
+                if(currentOvenSoundButton!=null){
+                    currentOvenSoundButton.setText("Sonido: Global");
+                    currentOvenSoundButton=null;
+                }
+                currentOvenSound=null;
+                render();
+                toast("Sonido restablecido a global.");
+            });
             return;
         }
         new Thread(()->{
@@ -379,13 +397,30 @@ public class MainActivity extends Activity {
                 while((n=in.read(buf))>0) out.write(buf,0,n);
                 String mediaUri=publishOvenSound(dst,ovenId,picked);
                 if(mediaUri!=null){
-                    // Guardar la URI de MediaStore en el horno: es la que el sistema puede leer
                     db.updateOvenSoundUri(ovenId, mediaUri);
-                    runOnUiThread(()->render()); // refresca UI para que se vea "(propio)"
+                    runOnUiThread(()->{
+                        // Actualizar botón del diálogo si sigue abierto, y refrescar pantalla principal
+                        if(currentOvenSoundButton!=null){
+                            currentOvenSoundButton.setText("Sonido: "+ovenSoundName(db.ovens().stream().filter(o->o.id==ovenId).findFirst().orElse(null)));
+                            currentOvenSoundButton=null;
+                        }
+                        currentOvenSound=null;
+                        render();
+                        toast("Sonido guardado: "+ovenSoundName(db.ovens().stream().filter(o->o.id==ovenId).findFirst().orElse(null))+". Se aplica a las nuevas tiradas.");
+                    });
                 }
             }catch(Exception e){
                 if(dst.exists()) dst.delete();
                 db.updateOvenSoundUri(ovenId,"");
+                runOnUiThread(()->{
+                    if(currentOvenSoundButton!=null){
+                        currentOvenSoundButton.setText("Sonido: Global");
+                        currentOvenSoundButton=null;
+                    }
+                    currentOvenSound=null;
+                    render();
+                    toast("No se pudo copiar el audio; se usará el global.");
+                });
             }
         }).start();
     }
@@ -1056,6 +1091,10 @@ public class MainActivity extends Activity {
         return d;
     }
 
+    // Referencias para actualizar UI desde hilo de copia
+    private AlertDialog currentOvenConfigDialog=null;
+    private Button currentOvenSoundButton=null;
+
     private void ovenConfigDialog(Oven oven){
         LinearLayout wrap=new LinearLayout(this);wrap.setOrientation(LinearLayout.VERTICAL);
         wrap.setPadding(dp(20),dp(8),dp(20),0);
@@ -1069,6 +1108,8 @@ public class MainActivity extends Activity {
         Button ovenSound=outlinedButton("Sonido: "+ovenSoundName(oven),PRIMARY,ON_SURFACE);
         ovenSound.setOnClickListener(v->{
             currentOvenSound=oven;
+            currentOvenSoundButton=ovenSound;
+            currentOvenConfigDialog=null; // no guardamos el diálogo, lo cerraremos
             pickSound();
         });
         LinearLayout.LayoutParams osp=matchWrap();osp.topMargin=dp(4);
