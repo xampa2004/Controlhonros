@@ -1091,10 +1091,6 @@ public class MainActivity extends Activity {
         return d;
     }
 
-    // Referencias para actualizar UI desde hilo de copia
-    private AlertDialog currentOvenConfigDialog=null;
-    private Button currentOvenSoundButton=null;
-
     private void ovenConfigDialog(Oven oven){
         LinearLayout wrap=new LinearLayout(this);wrap.setOrientation(LinearLayout.VERTICAL);
         wrap.setPadding(dp(20),dp(8),dp(20),0);
