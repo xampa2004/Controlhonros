@@ -363,11 +363,12 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    /** Copia y publica el sonido de un horno específico (archivo y MediaStore separados por horno). */
+    /** Copia y publica el sonido de un horno específico; actualiza sound_uri del horno con la URI de MediaStore. */
     private void copyOvenSound(long ovenId,Uri picked){
         File dst=new File(getFilesDir(),"sonido_aviso_"+ovenId);
         if(picked==null||"settings".equals(picked.getAuthority())){
             if(dst.exists()) dst.delete();
+            db.updateOvenSoundUri(ovenId,""); // limpiar sound_uri si es silencio/sistema
             return;
         }
         new Thread(()->{
@@ -376,9 +377,15 @@ public class MainActivity extends Activity {
                 if(in==null) throw new IOException("sin acceso");
                 byte[] buf=new byte[8192];int n;
                 while((n=in.read(buf))>0) out.write(buf,0,n);
-                publishOvenSound(dst,ovenId,picked);
+                String mediaUri=publishOvenSound(dst,ovenId,picked);
+                if(mediaUri!=null){
+                    // Guardar la URI de MediaStore en el horno: es la que el sistema puede leer
+                    db.updateOvenSoundUri(ovenId, mediaUri);
+                    runOnUiThread(()->render()); // refresca UI para que se vea "(propio)"
+                }
             }catch(Exception e){
                 if(dst.exists()) dst.delete();
+                db.updateOvenSoundUri(ovenId,"");
             }
         }).start();
     }

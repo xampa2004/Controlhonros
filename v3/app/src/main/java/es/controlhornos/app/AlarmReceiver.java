@@ -2,11 +2,9 @@ package es.controlhornos.app;
 
 import android.app.*;
 import android.content.*;
-import android.database.Cursor;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
-import android.provider.MediaStore;
 
 public class AlarmReceiver extends BroadcastReceiver {
     static final String CHANNEL="fin_ciclo_hornos";
@@ -30,7 +28,7 @@ public class AlarmReceiver extends BroadcastReceiver {
         Uri media=mediaSound(c);
         StringBuilder id=new StringBuilder(CHANNEL).append('_').append(vibrate(c)?"v":"nv");
         if(pieceSoundUri!=null && !pieceSoundUri.isEmpty()){
-            // Sonido específico de esta tirada (del horno)
+            // Sonido específico de esta tirada (del horno) - ahora es URI de MediaStore
             id.append("_p").append(Integer.toHexString(pieceSoundUri.hashCode()));
         }
         else if(media!=null) id.append("_m").append(Integer.toHexString(media.toString().hashCode()));
@@ -65,27 +63,6 @@ public class AlarmReceiver extends BroadcastReceiver {
         return s==null||s.isEmpty()?null:Uri.parse(s);
     }
 
-    /**
-     * Busca la copia MediaStore del sonido de un horno específico.
-     * El archivo se guardó como "aviso_control_hornos_ovenId.ext" en Download/ControlHornos/.
-     */
-    static Uri ovenMediaSound(Context c, long ovenId){
-        if(ovenId<=0) return null;
-        try{
-            ContentResolver cr=c.getContentResolver();
-            String[] projection={MediaStore.MediaColumns._ID};
-            String selection=MediaStore.MediaColumns.DISPLAY_NAME+" LIKE ? AND "+MediaStore.MediaColumns.RELATIVE_PATH+"=?";
-            String[] args=new String[]{"aviso_control_hornos_"+ovenId+".%", "Download/ControlHornos"};
-            try(Cursor cursor=cr.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, selection, args, null)){
-                if(cursor!=null && cursor.moveToFirst()){
-                    long id=cursor.getLong(0);
-                    return Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, String.valueOf(id));
-                }
-            }
-        }catch(Exception ignored){}
-        return null;
-    }
-
     @Override public void onReceive(Context context, Intent intent){
         if(intent!=null && STOP_RING.equals(intent.getAction())){
             // Parada manual: se calla el aviso y se quita la notificación.
@@ -104,9 +81,8 @@ public class AlarmReceiver extends BroadcastReceiver {
         String ovenName=intent.getStringExtra("oven_name");
         if(ovenName==null||ovenName.trim().isEmpty()) ovenName="Horno";
         String desc=intent.getStringExtra("description");
-        // Sonido específico de esta pieza (viene en el intent si se guardó en la tirada)
+        // Sonido específico de esta pieza (viene en el intent: URI de MediaStore del horno, o vacío)
         String pieceSoundUri = intent.getStringExtra("sound_uri");
-        long ovenId = intent.getLongExtra("oven_id", 0);
 
         NotificationManager nm=(NotificationManager)context.getSystemService(Context.NOTIFICATION_SERVICE);
         String own=soundFile(context);
@@ -122,16 +98,12 @@ public class AlarmReceiver extends BroadcastReceiver {
                 .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build();
             // Prioridad de sonido para el canal:
-            // 1. Copia MediaStore del horno (si existe)
+            // 1. sound_uri de la pieza (URI de MediaStore del horno)
             // 2. Copia MediaStore global
             // 3. Copia privada global (el canal va en silencio, suena el servicio)
             // 4. Sonido del sistema
             Uri effectiveSound = null;
-            Uri ovenMedia = ovenMediaSound(context, ovenId);
-            if(ovenMedia != null){
-                effectiveSound = ovenMedia;
-            } else if(pieceSoundUri != null && !pieceSoundUri.isEmpty()){
-                // El URI original del picker puede no ser legible por el sistema; intentamos usarlo como fallback
+            if(pieceSoundUri != null && !pieceSoundUri.isEmpty()){
                 effectiveSound = Uri.parse(pieceSoundUri);
             } else if(media!=null){
                 effectiveSound = media;
@@ -171,9 +143,9 @@ public class AlarmReceiver extends BroadcastReceiver {
             .setPriority(Notification.PRIORITY_MAX)
             .build();
 
-        if(repeat(context) || own!=null || (pieceSoundUri!=null && !pieceSoundUri.isEmpty()) || ovenId>0){
-            // El servicio insiste con el sonido (o lo da él cuando el audio es propio) hasta pararlo a mano.
-            RingService.start(context,(int)id,n, ovenId, pieceSoundUri);
+        // El servicio suena si: repetir activado, O hay copia privada global, O hay sonido propio de horno
+        if(repeat(context) || own!=null || (pieceSoundUri!=null && !pieceSoundUri.isEmpty())){
+            RingService.start(context,(int)id,n, pieceSoundUri);
         } else {
             try{ nm.notify((int)id,n); } catch(SecurityException ignored){}
         }

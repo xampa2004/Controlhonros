@@ -18,15 +18,13 @@ public class RingService extends Service {
     private Vibrator vibrator;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final Runnable ring=()->play();
-    private String pieceSoundUri;  // sonido específico de esta tirada (URI original del picker)
-    private long ovenId;           // ID del horno para buscar la copia MediaStore
+    private String pieceSoundUri;  // URI de MediaStore del sonido (horno o global)
 
     /** Arranca en primer plano con la notificación del aviso ya construida. */
-    static void start(Context c,int notifId,Notification n, long ovenId, String pieceSoundUri){
+    static void start(Context c,int notifId,Notification n, String pieceSoundUri){
         Intent i=new Intent(c,RingService.class)
             .putExtra("notif_id",notifId)
             .putExtra("notif",n)
-            .putExtra("oven_id", ovenId)
             .putExtra("sound_uri", pieceSoundUri);
         try{
             if(Build.VERSION.SDK_INT>=26) c.startForegroundService(i);
@@ -49,7 +47,6 @@ public class RingService extends Service {
         int notifId=intent==null?1:intent.getIntExtra("notif_id",1);
         Notification n=null;
         pieceSoundUri = intent!=null ? intent.getStringExtra("sound_uri") : null;
-        ovenId = intent!=null ? intent.getLongExtra("oven_id", 0) : 0;
         if(intent!=null){
             Parcelable extra=intent.getParcelableExtra("notif");
             if(extra instanceof Notification) n=(Notification)extra;
@@ -61,7 +58,7 @@ public class RingService extends Service {
         }
         // El primer aviso lo da la notificación (canal con sonido). Solo lo da el servicio si el audio
         // está únicamente en la copia privada global, que el sistema no puede leer.
-        boolean servicePlaysFirst=AlarmReceiver.soundFile(this)!=null && AlarmReceiver.mediaSound(this)==null && (pieceSoundUri==null || pieceSoundUri.isEmpty()) && ovenId<=0;
+        boolean servicePlaysFirst=AlarmReceiver.soundFile(this)!=null && AlarmReceiver.mediaSound(this)==null && (pieceSoundUri==null || pieceSoundUri.isEmpty());
         handler.removeCallbacks(ring);
         handler.postDelayed(ring,servicePlaysFirst?0:GAP_MS);
         return START_NOT_STICKY;
@@ -75,11 +72,8 @@ public class RingService extends Service {
         String file=AlarmReceiver.soundFile(this);
         Uri u = null;
         
-        // Prioridad: MediaStore del horno > MediaStore global > copia privada global > sonido del sistema
-        Uri ovenMedia = AlarmReceiver.ovenMediaSound(this, ovenId);
-        if(ovenMedia != null){
-            u = ovenMedia;
-        } else if(pieceSoundUri != null && !pieceSoundUri.isEmpty()){
+        // Prioridad: sound_uri de la pieza (MediaStore) > MediaStore global > copia privada global > sonido del sistema
+        if(pieceSoundUri != null && !pieceSoundUri.isEmpty()){
             u = Uri.parse(pieceSoundUri);
         } else if(file!=null){
             u = null; // usaremos file
