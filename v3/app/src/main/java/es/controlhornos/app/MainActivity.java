@@ -42,6 +42,7 @@ public class MainActivity extends Activity {
     private static final int REQ_OVEN_SOUND=23;
     private static final int REQ_OVEN_FILE=24;
     private Oven currentOvenSound=null; // horno al que se le está cambiando el sonido
+    private long pendingOvenSoundId=0;   // horno esperando fallback a explorador
     private AlertDialog currentOvenConfigDialog=null;
     private Button currentOvenSoundButton=null;
     private final Handler handler=new Handler();
@@ -308,6 +309,7 @@ public class MainActivity extends Activity {
                 currentOvenConfigDialog=null;
                 // Copiar en background con fallback a explorador
                 if(picked!=null && !picked.toString().isEmpty()){
+                    pendingOvenSoundId=ovenId; // guardar para fallback
                     copyOvenSound(ovenId, picked, true);
                     toast("Guardando sonido...");
                 } else {
@@ -321,8 +323,9 @@ public class MainActivity extends Activity {
             return;
         }
         if(req==REQ_OVEN_FILE){
-            if(res==RESULT_OK&&data!=null&&data.getData()!=null && currentOvenSound!=null){
-                useOvenSound(data.getData(), currentOvenSound.id);
+            if(res==RESULT_OK&&data!=null&&data.getData()!=null && pendingOvenSoundId!=0){
+                useOvenSound(data.getData(), pendingOvenSoundId);
+                pendingOvenSoundId=0;
             }
             return;
         }
@@ -346,7 +349,8 @@ public class MainActivity extends Activity {
         catch(Exception e){ toast("Este móvil no trae explorador de archivos."); }
     }
 
-    private void pickOvenFile(){
+    private void pickOvenFile(long ovenId){
+        pendingOvenSoundId = ovenId;
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*");
         try{ startActivityForResult(i,REQ_OVEN_FILE); }
         catch(Exception e){ toast("Este móvil no trae explorador de archivos."); }
@@ -443,7 +447,7 @@ public class MainActivity extends Activity {
                     render();
                     if(askIfFails){
                         toast("Ese audio no se deja copiar. Elige el archivo desde el almacenamiento.");
-                        pickOvenFile();
+                        pickOvenFile(ovenId);
                     } else toast("No se pudo copiar el audio; se usará el global.");
                 });
             }
