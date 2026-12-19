@@ -273,16 +273,13 @@ public class MainActivity extends Activity {
     }
 
     private void pickSound(){
-        Uri existing = (currentOvenSound!=null && currentOvenSound.soundUri!=null && !currentOvenSound.soundUri.isEmpty())
-            ? Uri.parse(currentOvenSound.soundUri)
-            : AlarmReceiver.sound(this);
         Intent i=new Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
             .putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE,RingtoneManager.TYPE_ALARM)
             .putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE,"Sonido del aviso de fin de ciclo")
             .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT,true)
             .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT,true)
-            .putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,existing);
-        try{ startActivityForResult(i, currentOvenSound!=null ? REQ_OVEN_SOUND : REQ_SOUND); }
+            .putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,AlarmReceiver.sound(this));
+        try{ startActivityForResult(i,REQ_SOUND); }
         catch(Exception e){ toast("Este móvil no trae selector de sonidos."); }
     }
     
@@ -361,7 +358,7 @@ public class MainActivity extends Activity {
             try{ getContentResolver().takePersistableUriPermission(picked,Intent.FLAG_GRANT_READ_URI_PERMISSION); }
             catch(Exception ignored){ }
         }
-        // Guardar URI temporal y copiar sin fallback (ya venimos del explorador)
+        // Guardar URI del explorador (legible) y copiar sin fallback
         db.updateOvenSoundUri(ovenId, picked==null?"":picked.toString());
         copyOvenSound(ovenId, picked, false);
     }
@@ -416,6 +413,11 @@ public class MainActivity extends Activity {
             });
             return;
         }
+        // PRIMERO: guardar la URI del picker/explorador como fallback (es legible)
+        String fallbackUri = picked.toString();
+        db.updateOvenSoundUri(ovenId, fallbackUri);
+        runOnUiThread(()->render()); // refresca UI inmediatamente con el fallback
+        
         new Thread(()->{
             try(InputStream in=getContentResolver().openInputStream(picked);
                 OutputStream out=new FileOutputStream(dst)){
@@ -424,23 +426,24 @@ public class MainActivity extends Activity {
                 while((n=in.read(buf))>0) out.write(buf,0,n);
                 String mediaUri=publishOvenSound(dst,ovenId,picked);
                 if(mediaUri!=null){
+                    // Éxito en MediaStore: actualizar con la URI de MediaStore
                     db.updateOvenSoundUri(ovenId, mediaUri);
-                    runOnUiThread(()->{
-                        if(currentOvenSoundButton!=null){
-                            currentOvenSoundButton.setText("Sonido: "+ovenSoundName(db.ovens().stream().filter(o->o.id==ovenId).findFirst().orElse(null)));
-                            currentOvenSoundButton=null;
-                        }
-                        currentOvenSound=null;
-                        render();
-                        toast("Sonido guardado: "+ovenSoundName(db.ovens().stream().filter(o->o.id==ovenId).findFirst().orElse(null))+". Se aplica a las nuevas tiradas.");
-                    });
                 }
-            }catch(Exception e){
-                if(dst.exists()) dst.delete();
-                db.updateOvenSoundUri(ovenId,"");
+                // En cualquier caso (éxito o fallo MediaStore), refrescar UI
                 runOnUiThread(()->{
                     if(currentOvenSoundButton!=null){
-                        currentOvenSoundButton.setText("Sonido: Global");
+                        currentOvenSoundButton.setText("Sonido: "+ovenSoundName(db.ovens().stream().filter(o->o.id==ovenId).findFirst().orElse(null)));
+                        currentOvenSoundButton=null;
+                    }
+                    currentOvenSound=null;
+                    render();
+                    toast("Sonido guardado: "+ovenSoundName(db.ovens().stream().filter(o->o.id==ovenId).findFirst().orElse(null))+". Se aplica a las nuevas tiradas.");
+                });
+            }catch(Exception e){
+                // Si falla la copia del archivo, mantener el fallbackUri ya guardado
+                runOnUiThread(()->{
+                    if(currentOvenSoundButton!=null){
+                        currentOvenSoundButton.setText("Sonido: "+ovenSoundName(db.ovens().stream().filter(o->o.id==ovenId).findFirst().orElse(null)));
                         currentOvenSoundButton=null;
                     }
                     currentOvenSound=null;
@@ -720,7 +723,7 @@ public class MainActivity extends Activity {
     private String csvText(List<Oven> ovens,List<Piece> hist){
         Map<Long,String> names=new HashMap<>();
         for(Oven o:ovens) names.put(o.id,o.name);
-        StringBuilder sb=new StringBuilder("\uFEFF");
+        StringBuilder sb=new StringBuilder("\uFEFF"); // BOM: sin él Excel rompe los acentos
         sb.append("Horno;Descripcion;Entrada;Salida;Duracion;Temperatura;Curva;Formato\n");
         for(Piece p:hist){
             sb.append(csv(names.containsKey(p.ovenId)?names.get(p.ovenId):"Horno eliminado")).append(';')
@@ -748,8 +751,6 @@ public class MainActivity extends Activity {
         panel.setElevation(dp(2));
         LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(-1,-2);pp.topMargin=dp(12);
         panel.setLayoutParams(pp);
-        // Sombra para API < 21
-        if(Build.VERSION.SDK_INT<21) panel.setBackgroundDrawable(cardBgWithShadow());
         return panel;
     }
 
@@ -760,14 +761,6 @@ public class MainActivity extends Activity {
         if(alphaOverlay>0){
             d.setStroke(dp(1), (alphaOverlay<<24) | OUTLINE);
         }
-        return d;
-    }
-    
-    private GradientDrawable cardBgWithShadow(){
-        GradientDrawable d=new GradientDrawable();
-        d.setColor(SURFACE);
-        d.setCornerRadius(dp(16));
-        // Simular sombra con layer-list no es posible en código simple, usamos elevation
         return d;
     }
 
@@ -977,7 +970,7 @@ public class MainActivity extends Activity {
     private View pieceCard(Piece p,Oven oven){
         LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(14),dp(14),dp(14),dp(14));
-        card.setBackground(cardBg(0xfff8fafc,0)); // Fondo ligeramente diferente
+        card.setBackground(cardBg(0xfff8fafc,0));
         card.setElevation(dp(1));
         LinearLayout.LayoutParams cp=matchWrap();cp.topMargin=dp(10);card.setLayoutParams(cp);
 
@@ -1025,8 +1018,8 @@ public class MainActivity extends Activity {
         boolean soon = !finished && (p.end-now)<=5*60000L;
         int statusColor = finished?WARNING:(soon?ERROR:PRIMARY);
         String status = finished ? "Ciclo terminado · pendiente de recogida" : "Progreso: "+percent+"% · Restante: "+remaining(p.end-now);
-        if(finished) card.setBackground(cardBg(0xfffef3c7,0)); // Amarillo suave
-        else if(soon) card.setBackground(cardBg(0xfffef2f2,0)); // Rojo suave
+        if(finished) card.setBackground(cardBg(0xfffef3c7,0));
+        else if(soon) card.setBackground(cardBg(0xfffef2f2,0));
         
         TextView st=txt(status,15,statusColor,true);
         st.setPadding(0,dp(8),0,dp(6));
@@ -1134,7 +1127,6 @@ public class MainActivity extends Activity {
         ovenSound.setOnClickListener(v->{
             currentOvenSound=oven;
             currentOvenSoundButton=ovenSound;
-            currentOvenConfigDialog=null; // no guardamos el diálogo, lo cerraremos
             pickSound();
         });
         LinearLayout.LayoutParams osp=matchWrap();osp.topMargin=dp(4);
