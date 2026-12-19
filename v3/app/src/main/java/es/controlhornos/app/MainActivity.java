@@ -40,6 +40,7 @@ public class MainActivity extends Activity {
     private static final int REQ_CSV=21;
     private static final int REQ_FILE=22;
     private static final int REQ_OVEN_SOUND=23;
+    private static final int REQ_OVEN_FILE=24;
     private Oven currentOvenSound=null; // horno al que se le está cambiando el sonido
     private AlertDialog currentOvenConfigDialog=null;
     private Button currentOvenSoundButton=null;
@@ -305,9 +306,9 @@ public class MainActivity extends Activity {
                     currentOvenConfigDialog.dismiss();
                 }
                 currentOvenConfigDialog=null;
-                // Copiar en background
+                // Copiar en background con fallback a explorador
                 if(picked!=null && !picked.toString().isEmpty()){
-                    copyOvenSound(ovenId, picked);
+                    copyOvenSound(ovenId, picked, true);
                     toast("Guardando sonido...");
                 } else {
                     // Silencio o sonido del sistema
@@ -316,6 +317,12 @@ public class MainActivity extends Activity {
                     render();
                     toast("Sonido restablecido a global.");
                 }
+            }
+            return;
+        }
+        if(req==REQ_OVEN_FILE){
+            if(res==RESULT_OK&&data!=null&&data.getData()!=null && currentOvenSound!=null){
+                useOvenSound(data.getData(), currentOvenSound.id);
             }
             return;
         }
@@ -337,6 +344,22 @@ public class MainActivity extends Activity {
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*");
         try{ startActivityForResult(i,REQ_FILE); }
         catch(Exception e){ toast("Este móvil no trae explorador de archivos."); }
+    }
+
+    private void pickOvenFile(){
+        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*");
+        try{ startActivityForResult(i,REQ_OVEN_FILE); }
+        catch(Exception e){ toast("Este móvil no trae explorador de archivos."); }
+    }
+
+    private void useOvenSound(Uri picked, long ovenId){
+        if(picked!=null){
+            try{ getContentResolver().takePersistableUriPermission(picked,Intent.FLAG_GRANT_READ_URI_PERMISSION); }
+            catch(Exception ignored){ }
+        }
+        // Guardar URI temporal y copiar sin fallback (ya venimos del explorador)
+        db.updateOvenSoundUri(ovenId, picked==null?"":picked.toString());
+        copyOvenSound(ovenId, picked, false);
     }
 
     private void copySound(Uri picked,boolean askIfFails){
@@ -373,7 +396,7 @@ public class MainActivity extends Activity {
     }
 
     /** Copia y publica el sonido de un horno específico; actualiza sound_uri del horno con la URI de MediaStore. */
-    private void copyOvenSound(long ovenId,Uri picked){
+    private void copyOvenSound(long ovenId,Uri picked,boolean askIfFails){
         File dst=new File(getFilesDir(),"sonido_aviso_"+ovenId);
         if(picked==null||"settings".equals(picked.getAuthority())){
             if(dst.exists()) dst.delete();
@@ -399,7 +422,6 @@ public class MainActivity extends Activity {
                 if(mediaUri!=null){
                     db.updateOvenSoundUri(ovenId, mediaUri);
                     runOnUiThread(()->{
-                        // Actualizar botón del diálogo si sigue abierto, y refrescar pantalla principal
                         if(currentOvenSoundButton!=null){
                             currentOvenSoundButton.setText("Sonido: "+ovenSoundName(db.ovens().stream().filter(o->o.id==ovenId).findFirst().orElse(null)));
                             currentOvenSoundButton=null;
@@ -419,7 +441,10 @@ public class MainActivity extends Activity {
                     }
                     currentOvenSound=null;
                     render();
-                    toast("No se pudo copiar el audio; se usará el global.");
+                    if(askIfFails){
+                        toast("Ese audio no se deja copiar. Elige el archivo desde el almacenamiento.");
+                        pickOvenFile();
+                    } else toast("No se pudo copiar el audio; se usará el global.");
                 });
             }
         }).start();
